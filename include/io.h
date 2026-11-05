@@ -103,8 +103,6 @@ namespace mdtools {
     }
 
 
-
-
 }
 
 #endif //MDTOOLS_IO_H

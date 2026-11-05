@@ -21,75 +21,161 @@
 
 #include <fftw3.h>
 #include "mainPhononDOS.h"
-#include "trajectoryReader.h"
 #include "logger.h"
+#include "io.h"
 
 namespace mdtools {
+    std::valarray<double> calculate_vacf(const std::vector<atom_t> &trajectory) {
+        const std::size_t n_particles = trajectory.size();
+        const std::size_t n_frames = trajectory[0].velocity_x.size(); // frames
+        const std::size_t fft_in_size = 2 * n_frames; // padded length (>= 2n-1)
+        const std::size_t fft_out_size = fft_in_size / 2 + 1; // r2c output length
 
+        double *in = fftw_alloc_real(fft_in_size);
+        fftw_complex *out = fftw_alloc_complex(fft_out_size);
+        if (!in || !out) throw std::bad_alloc();
 
-    void mainPhononDOS(phonon_dos_options_t phonon_dos, const io_options_t &io_options,
-                       const simulation_options_t &simulation_options) {
+        // Create plans BEFORE filling the data (FFTW_MEASURE overwrites the arrays).
+        fftw_plan fwd = fftw_plan_dft_r2c_1d(static_cast<int>(fft_in_size), in, out, FFTW_MEASURE);
+        fftw_plan bwd = fftw_plan_dft_c2r_1d(static_cast<int>(fft_in_size), out, in, FFTW_MEASURE);
 
-        LOGGER.info << "main Phonon DOS" << std::endl;
+        std::vector<double> power(fft_out_size, 0.0); // accumulated |X(k)|^2
 
-        auto trajectory = trajectoryReader(io_options.trajectory_input_file,io_options.coordinates_input_file).get(simulation_options.time_step,
-                                                                                 simulation_options.start_iteration,
-                                                                                 simulation_options.delta_iteration,
-                                                                                 simulation_options.end_iteration);
+        for (const auto &p: trajectory) {
+            for (const auto *v: {&p.velocity_x, &p.velocity_y, &p.velocity_z}) {
+                for (std::size_t t = 0; t < n_frames; ++t) in[t] = (*v)[t];
+                for (std::size_t t = n_frames; t < fft_in_size; ++t) in[t] = 0.0; // zero padding
+                fftw_execute(fwd);
+                for (std::size_t k = 0; k < fft_out_size; ++k)
+                    power[k] += out[k][0] * out[k][0] + out[k][1] * out[k][1];
+            }
+        }
 
-        std::valarray<double> vaf = std::valarray<double>(0.0, trajectory[0].velocity_x.size());
-        std::valarray<double> norm = std::valarray<double>(0.0, trajectory[0].velocity_x.size());
+        // One inverse transform for everything
+        for (std::size_t k = 0; k < fft_out_size; ++k) {
+            out[k][0] = power[k];
+            out[k][1] = 0.0;
+        }
+        fftw_execute(bwd); // note: c2r destroys its input; fine here
 
-        auto n = trajectory[0].velocity_x.size();
+        std::valarray<double> vaf(0.0, n_frames);
+        const double scale = 1.0 / (static_cast<double>(fft_in_size) * n_particles);
+        for (std::size_t lag = 0; lag < n_frames; ++lag)
+            vaf[lag] = in[lag] * scale / static_cast<double>(n_frames - lag);
 
-        auto inorm = 1.0 / trajectory.size();
+        fftw_destroy_plan(fwd);
+        fftw_destroy_plan(bwd);
+        fftw_free(in);
+        fftw_free(out);
 
-        for (auto &item: trajectory) {
-            for (int i = 0; i < n; i++) {
-                auto vxi = item.velocity_x[i];
-                auto vyi = item.velocity_y[i];
-                auto vzi = item.velocity_z[i];
-                auto in = 1.0 / (n - i);
-                for (int j = i; j < n; j++) {
-                    vaf[j] += (vxi * item.velocity_x[j] + vyi * item.velocity_y[j] + vzi * item.velocity_z[j]) * inorm *
-                              in;
-                    norm[j] = n - i;
+        return vaf;
+    }
+
+    std::valarray<double> calculate_vacf_direct(const std::vector<atom_t> &trajectory) {
+        const std::size_t n_particles = trajectory.size();
+        const std::size_t n_frames = trajectory[0].velocity_x.size(); // frames
+
+        const double inorm = 1.0 / trajectory.size(); // 1 / particles
+
+        std::valarray<double> vaf(0.0, n_frames);
+
+        for (const auto &p: trajectory) {
+            // particles
+            for (std::size_t i = 0; i < n_frames; ++i) {
+                // time origin
+                const double vxi = p.velocity_x[i];
+                const double vyi = p.velocity_y[i];
+                const double vzi = p.velocity_z[i];
+                for (std::size_t j = i; j < n_frames; ++j) {
+                    // later time
+                    vaf[j - i] += vxi * p.velocity_x[j]
+                            + vyi * p.velocity_y[j]
+                            + vzi * p.velocity_z[j];
                 }
             }
         }
 
+        for (std::size_t lag = 0; lag < n_frames; ++lag)
+            vaf[lag] *= inorm / static_cast<double>(n_frames - lag);
 
-        std::ofstream file;
-        file.open("vacf.csv", std::ios::out);
-        LOGGER.debug << "writing output" << std::endl;
-        file << "time,my_vacf,norm" << std::endl;
-        for (int i = 0; i < vaf.size(); i++) {
-            file << i * 0.1 << "," << vaf[i] << "," << norm[i] << std::endl;
-        }
+        // Optional: normalized VACF so that C(0) = 1
+        //vaf /= vaf[0];
 
-        file.close();
-
-        /*
-        fftw_complex *in, *out;
-        fftw_plan p;
-
-        auto N=100;
-        in = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * N);
-        out = (fftw_complex*) fftw_malloc(sizeof(fftw_complex) * N);
-        p = fftw_plan_dft_1d(N, in, out, FFTW_FORWARD, FFTW_ESTIMATE);
-        for(int i=0; i < N; i++){
-            in[0][i]=sin(3.141593*i/4);
-        }
-        fftw_execute(p);
-
-        for(int i=0; i < N; i++){
-            LOGGER.debug << sqrt(out[0][i]*out[0][i] + out[1][i]*out[1][i]) << std::endl;
-        }
-
-        fftw_destroy_plan(p);
-        fftw_free(in); fftw_free(out);
-       */
-
+        return vaf;
     }
 
+
+    std::pair<std::vector<double>,std::vector<double>> calculate_vdos(const std::valarray<double> &vacf, double dt,
+                       std::size_t n_max, std::size_t pad = 4,
+                       bool normalize = true)
+    {
+        n_max = std::min(n_max, vacf.size());
+        const std::size_t N = pad * (n_max - 1) + 1;          // DCT-I length
+
+        double *in  = fftw_alloc_real(N);
+        double *out = fftw_alloc_real(N);
+        fftw_plan plan = fftw_plan_r2r_1d(static_cast<int>(N), in, out,
+                                          FFTW_REDFT00, FFTW_ESTIMATE);
+
+        // Hann half-window: smooth truncation, removes sinc ringing
+        for (std::size_t j = 0; j < N; ++j) in[j] = 0.0;
+        for (std::size_t j = 0; j < n_max; ++j) {
+            const double x = static_cast<double>(j) / (n_max - 1);
+            const double w = std::cos(0.5 * M_PI * x);
+            in[j] = vacf[j] * w * w;
+        }
+
+        fftw_execute(plan);
+
+        std::pair<std::vector<double>,std::vector<double>> result;
+        result.first.resize(N);
+        result.second.resize(N);
+        const double c0 = normalize ? vacf[0] : 1.0;
+        for (std::size_t k = 0; k < N; ++k) {
+            result.first[k] = M_PI * k / ((N - 1) * dt);          // rad / time unit
+            result.second[k]     = (2.0 / M_PI) * (0.5 * dt * out[k]) / c0;
+        }
+
+        fftw_destroy_plan(plan);
+        fftw_free(in);
+        fftw_free(out);
+        return result;
+    }
+
+
+    void mainPhononDOS(phonon_dos_options_t phonon_dos, const io_options_t &io_options,
+                       const simulation_options_t &simulation_options) {
+        LOGGER.info << "main Phonon DOS. Reading trajectory ..." << std::endl;
+
+        std::vector<atom_t> trajectory = trajectoryReader(io_options.trajectory_input_file,
+                                                          io_options.coordinates_input_file).get(
+            simulation_options.time_step,
+            simulation_options.start_iteration,
+            simulation_options.delta_iteration,
+            simulation_options.end_iteration);
+
+
+        const std::size_t n_particles = trajectory.size();
+        const std::size_t n_frames = trajectory[0].velocity_x.size();
+
+        auto vacf_fft = calculate_vacf(trajectory);
+
+        auto vdos = calculate_vdos(vacf_fft,0.5*simulation_options.time_step,vacf_fft.size()/2);
+
+        save_csv(vdos,"vdos",io_options,"Omega (1/fs)","GDOS (au)");
+
+
+        vacf_fft /= vacf_fft[0];
+
+        std::pair<std::vector<double>,std::vector<double>> vacf_pair;
+        vacf_pair.first.resize(vacf_fft.size());
+        vacf_pair.second.resize(vacf_fft.size());
+        for (int i = 0; i < vacf_fft.size(); i++) {
+            vacf_pair.first[i]=0.5 * i * simulation_options.time_step;
+            vacf_pair.second[i]=vacf_fft[i];
+        }
+
+        save_csv(vacf_pair,"vacf",io_options,"Time (fs)","VACF (au)");
+
+    }
 }
