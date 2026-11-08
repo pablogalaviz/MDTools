@@ -21,9 +21,31 @@
 #include "trajectoryReader.h"
 #include "xdrfile/xdrfile.h"
 #include "xdrfile/xdrfile_trr.h"
+#include "xdrfile/xdrfile_xtc.h"
 #include <iostream>
 
 namespace mdtools {
+
+    void  trajectoryReader::read_gro_file(const std::string &coordinates_file_name) {
+        auto format_flag = file_format(coordinates_file_name);
+        auto format = static_cast<format_t>(format_flag & format_t::FILE_TYPE);
+        if(format != format_t::GRO){
+            LOGGER.error << "Required gro coordinates file" << std::endl;
+            exit(EINVAL);
+        }
+
+        file.open(coordinates_file_name, std::ios_base::in);
+        if (!file) {
+            LOGGER.error << "No such file or directory: " << coordinates_file_name << std::endl;
+            exit(ENOENT);
+        }
+
+        input_buffer.push(file);
+        //Convert stream buffer to istream
+        input_stream = new std::istream(&input_buffer);
+        input_buffer.set_auto_close(false);
+    }
+
         trajectoryReader::trajectoryReader(const std::string& fn,const std::string& coordinates_file_name) {
 
         file_name=fn;
@@ -48,28 +70,14 @@ namespace mdtools {
                 break;
             case format_t::XTC:
             {
+                read_gro_file(coordinates_file_name);
                 getTrajectory = &trajectoryReader::getXTCTrajectory;}
                 break;
             case format_t::TRR:
             {
-                auto format_flag = file_format(coordinates_file_name);
-                auto format = static_cast<format_t>(format_flag & format_t::FILE_TYPE);
-                if(format != format_t::GRO){
-                    LOGGER.error << "Required gro coordinates file" << std::endl;
-                    exit(EINVAL);
-                }
-
-                file.open(coordinates_file_name, std::ios_base::in);
-                if (!file) {
-                    LOGGER.error << "No such file or directory: " << coordinates_file_name << std::endl;
-                    exit(ENOENT);
-                }
-
-                input_buffer.push(file);
-                //Convert stream buffer to istream
-                input_stream = new std::istream(&input_buffer);
-                input_buffer.set_auto_close(false);
-                getTrajectory = &trajectoryReader::getTRRTrajectory;}
+                read_gro_file(coordinates_file_name);
+                getTrajectory = &trajectoryReader::getTRRTrajectory;
+            }
                 break;
 
             case format_t::UNKNOWN:
@@ -213,7 +221,7 @@ namespace mdtools {
                 atom_trajectory[atom_id].lattice_c[trajectory_id] = trajectory[trajectory_id].lattice[Z].maximum-trajectory[trajectory_id].lattice[Z].minimum;
 
             }
-            atom_trajectory[atom_id].calculate_velocity();
+            atom_trajectory[atom_id].calculate_velocity(true);
             atom_trajectory[atom_id].calculate_means();
         }
 
@@ -222,11 +230,98 @@ namespace mdtools {
     }
 
     std::vector<atom_t> trajectoryReader::getXDATCARTrajectory(double time_step, int start_iteration, int delta_iteration, int end_iteration) {
-        return std::vector<atom_t>();
+            LOGGER.warning << "getXDATCARTrajectory not implemented";
     }
 
     std::vector<atom_t> trajectoryReader::getXTCTrajectory(double time_step, int start_iteration, int delta_iteration, int end_iteration) {
-        return std::vector<atom_t>();
+
+        std::vector<int> atom_type = getAtomTypeFromGro();
+
+        std::vector<atom_t> atom_trajectory{};
+        int number_of_atoms;
+        unsigned long number_of_frames;
+        int64_t* offsets = nullptr;
+        // Get number of atoms in the trajectory
+        if (read_xtc_header(file_name.c_str(), &number_of_atoms,&number_of_frames,&offsets) != exdrOK) {
+            LOGGER.error << "Failed to read number of atoms from"<< file_name.c_str() << std::endl;
+            exit(-1);
+        }
+
+        if (number_of_frames < start_iteration) {
+            LOGGER.error << "Number of frames is smaller than simulation.start_iteration"<< std::endl;
+            exit(-1);
+        }
+
+        if (end_iteration > 0 && number_of_frames < end_iteration) {
+            LOGGER.warning << "Number of frames is smaller than simulation.end_iteration"<< std::endl;
+        }
+
+        // Allocate arrays for coordinates and velocities
+        std::vector<float> coordinates(3 * number_of_atoms), velocity(3 * number_of_atoms);
+        matrix box;
+        int step;
+        float time, lambda;
+        XDRFILE* xdr = xdrfile_open(file_name.c_str(), "r");
+        if (!xdr) {
+            LOGGER.error << "Cannot open TRR file" << std::endl;
+            return atom_trajectory;
+        }
+
+        number_of_frames=std::min(number_of_frames,static_cast<unsigned long>(end_iteration-start_iteration));
+
+        atom_trajectory.resize(number_of_atoms);
+        for (auto & atom : atom_trajectory) {
+            atom.time_step = time_step;
+            atom.position_x.resize(number_of_frames);
+            atom.position_y.resize(number_of_frames);
+            atom.position_z.resize(number_of_frames);
+            atom.velocity_x.resize(number_of_frames);
+            atom.velocity_y.resize(number_of_frames);
+            atom.velocity_z.resize(number_of_frames);
+            atom.lattice_a.resize(number_of_frames);
+            atom.lattice_b.resize(number_of_frames);
+            atom.lattice_c.resize(number_of_frames);
+            atom.lattice_origin_x.resize(number_of_frames);
+            atom.lattice_origin_y.resize(number_of_frames);
+            atom.lattice_origin_z.resize(number_of_frames);
+            atom.time.resize(number_of_frames);
+        }
+        unsigned long frame_id=0;
+        int status;
+        uint8_t flag = 0;
+        float prec=1000;
+
+        while ((status = read_xtc(xdr, number_of_atoms, &step, &time,
+                                  box,                         // simulation box (3x3 matrix)
+                                  reinterpret_cast<rvec*>(coordinates.data()),&prec )) == exdrOK and frame_id < end_iteration) {
+            if(frame_id >= start_iteration && frame_id%delta_iteration == 0){
+                for(int atom_id=0; atom_id < number_of_atoms; atom_id++){
+                    atom_trajectory[atom_id].position_x[frame_id-start_iteration]=coordinates[3 * atom_id];
+                    atom_trajectory[atom_id].position_y[frame_id-start_iteration]=coordinates[3 * atom_id + 1];
+                    atom_trajectory[atom_id].position_z[frame_id-start_iteration]=coordinates[3 * atom_id + 2];
+                    atom_trajectory[atom_id].lattice_origin_x[frame_id-start_iteration]=0;
+                    atom_trajectory[atom_id].lattice_origin_y[frame_id-start_iteration]=0;
+                    atom_trajectory[atom_id].lattice_origin_z[frame_id-start_iteration]=0;
+                    atom_trajectory[atom_id].lattice_a[frame_id-start_iteration]=box[0][0];
+                    atom_trajectory[atom_id].lattice_b[frame_id-start_iteration]=box[1][1];
+                    atom_trajectory[atom_id].lattice_c[frame_id-start_iteration]=box[2][2];
+                    atom_trajectory[atom_id].time[frame_id-start_iteration]=step*time_step;
+                    atom_trajectory[atom_id].atom_type=atom_type[atom_id];
+                }
+            }
+            frame_id++;
+        }
+
+        for(auto &atom : atom_trajectory){
+            atom.calculate_velocity();
+            atom.calculate_means();
+        }
+
+        xdrfile_close(xdr);
+        free(offsets);
+
+        return atom_trajectory;
+
     }
 
 
@@ -358,6 +453,7 @@ namespace mdtools {
         }
 
         xdrfile_close(xdr);
+        free(offsets);
 
         return atom_trajectory;
     }

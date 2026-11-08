@@ -33,7 +33,7 @@ namespace mdtools {
                 simulation_options.end_iteration);
 
         if (trajectory.empty()) {
-            LOGGER.error << "AxialDistributionHistogram failed" << std::endl;
+            LOGGER.error << "AxialDistributionHistogram failed: empty trajectory" << std::endl;
             return;
         }
 

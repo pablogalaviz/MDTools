@@ -201,7 +201,7 @@ namespace mdtools {
             return result.str();
         }
 
-        void calculate_velocity(){
+        void calculate_velocity(bool wrap=false){
             double idt= 1.0/time_step;
             velocity_x = idt*(position_x-position_x.shift(-1));
             velocity_x[0]=velocity_x[1];
@@ -219,9 +219,11 @@ namespace mdtools {
             auto max_z=abs(velocity_z).max()*time_step;
             if(max_z > 0.5){periodic_boundary_correction(position_z,time_step,velocity_z);}
 
-            position_x = lattice_origin_x+lattice_a*position_x;
-            position_y = lattice_origin_y+lattice_b*position_y;
-            position_z = lattice_origin_z+lattice_c*position_z;
+            if (wrap) {
+                position_x = lattice_origin_x+lattice_a*position_x;
+                position_y = lattice_origin_y+lattice_b*position_y;
+                position_z = lattice_origin_z+lattice_c*position_z;
+            }
 
             velocity_x *= lattice_a;
             velocity_y *= lattice_b;
@@ -262,6 +264,8 @@ namespace mdtools {
         std::vector<atom_t> getTRRTrajectory(double time_step, int start_iteration, int delta_iteration, int end_iteration);
 
     public:
+        void read_gro_file(const std::string &coordinates_file_name);
+
         explicit trajectoryReader(const std::string& file_name,const std::string& coordinates_file_name);
 
         virtual ~trajectoryReader();
