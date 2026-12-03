@@ -135,6 +135,26 @@ namespace mdtools {
 //        LOGGER.debug << abs(velocity).max() << std::endl;
     }
 
+    inline std::valarray<double> unwrap_coordinate(const std::valarray<double> position,const double &domain_size) {
+        std::valarray<double> unwrapped = position;
+        auto x0=position[0];
+        std::valarray<double> delta_x = x0-position;
+        auto half_domain=domain_size/2;
+        if(abs(delta_x).max() > half_domain) {
+            for (int i=0; i<position.size(); i++) {
+                if (delta_x[i]>half_domain) {
+                    unwrapped[i] = position[i]+domain_size;
+                }else {
+                    if (delta_x[i]<-half_domain) {
+                        unwrapped[i] = position[i]-domain_size;
+                    }
+                }
+            }
+        }
+        return unwrapped;
+    }
+
+
     struct atom_t {
         double time_step=0;
         int atom_type=0;
@@ -201,7 +221,7 @@ namespace mdtools {
             return result.str();
         }
 
-        void calculate_velocity(bool wrap=false){
+        void calculate_velocity_lmp(){
             double idt= 1.0/time_step;
             velocity_x = idt*(position_x-position_x.shift(-1));
             velocity_x[0]=velocity_x[1];
@@ -219,17 +239,36 @@ namespace mdtools {
             auto max_z=abs(velocity_z).max()*time_step;
             if(max_z > 0.5){periodic_boundary_correction(position_z,time_step,velocity_z);}
 
-            if (wrap) {
-                position_x = lattice_origin_x+lattice_a*position_x;
-                position_y = lattice_origin_y+lattice_b*position_y;
-                position_z = lattice_origin_z+lattice_c*position_z;
-            }
+            position_x = lattice_origin_x+lattice_a*position_x;
+            position_y = lattice_origin_y+lattice_b*position_y;
+            position_z = lattice_origin_z+lattice_c*position_z;
 
             velocity_x *= lattice_a;
             velocity_y *= lattice_b;
             velocity_z *= lattice_c;
 
         }
+
+
+        void calculate_velocity_gmx(){
+
+            double idt= 1.0/time_step;
+
+            auto unwrapped_x = unwrap_coordinate(position_x,lattice_a.max());
+            velocity_x = idt*(unwrapped_x-unwrapped_x.shift(-1));
+            velocity_x[0]=velocity_x[1];
+
+            auto unwrapped_y = unwrap_coordinate(position_y,lattice_b.max());
+            velocity_y = idt*(unwrapped_y-unwrapped_y.shift(-1));
+            velocity_y[0]=velocity_y[1];
+
+            auto unwrapped_z = unwrap_coordinate(position_z,lattice_c.max());
+            velocity_z = idt*(unwrapped_z-unwrapped_z.shift(-1));
+            velocity_z[0]=velocity_z[1];
+
+
+        }
+
 
         void calculate_means(){
             auto number_of_frames=static_cast<double >(position_x.size());

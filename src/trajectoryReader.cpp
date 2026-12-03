@@ -221,7 +221,7 @@ namespace mdtools {
                 atom_trajectory[atom_id].lattice_c[trajectory_id] = trajectory[trajectory_id].lattice[Z].maximum-trajectory[trajectory_id].lattice[Z].minimum;
 
             }
-            atom_trajectory[atom_id].calculate_velocity(true);
+            atom_trajectory[atom_id].calculate_velocity_lmp();
             atom_trajectory[atom_id].calculate_means();
         }
 
@@ -313,7 +313,7 @@ namespace mdtools {
         }
 
         for(auto &atom : atom_trajectory){
-            atom.calculate_velocity();
+            atom.calculate_velocity_gmx();
             atom.calculate_means();
         }
 

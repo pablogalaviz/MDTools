@@ -58,6 +58,10 @@ namespace mdtools {
                 auto y = axis == axis_t::Y ? 0 : atom.position_y[i] - cy;
                 auto z = axis == axis_t::Z ? 0 : atom.position_z[i] - cz;
                 auto r = sqrt(x * x + y * y + z * z);
+                if (atom.atom_type == 1 && r < 1.95) {
+                    LOGGER.debug << r << "," << x << "," << y << "," << z << std::endl;
+                }
+
                 histograms[atom.atom_type](r);
             }
         }
