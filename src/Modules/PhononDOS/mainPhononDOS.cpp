@@ -25,9 +25,9 @@
 #include "io.h"
 
 namespace mdtools {
-    std::valarray<double> calculate_vacf(const std::vector<atom_t> &trajectory) {
-        const std::size_t n_particles = trajectory.size();
-        const std::size_t n_frames = trajectory[0].velocity_x.size(); // frames
+    std::valarray<double> calculate_vacf(const trajectory_t &trajectory) {
+        const std::size_t n_particles = trajectory.number_of_atoms();
+        const std::size_t n_frames = trajectory.number_of_frames();
         const std::size_t fft_in_size = 2 * n_frames; // padded length (>= 2n-1)
         const std::size_t fft_out_size = fft_in_size / 2 + 1; // r2c output length
 
@@ -41,9 +41,10 @@ namespace mdtools {
 
         std::vector<double> power(fft_out_size, 0.0); // accumulated |X(k)|^2
 
-        for (const auto &p: trajectory) {
-            for (const auto *v: {&p.velocity_x, &p.velocity_y, &p.velocity_z}) {
-                for (std::size_t t = 0; t < n_frames; ++t) in[t] = (*v)[t];
+        for (std::size_t p = 0; p < n_particles; ++p) {
+            for (int dim = 0; dim < 3; ++dim) {
+                const double *v = trajectory.velocity_series(dim, p);
+                std::copy(v, v + n_frames, in);
                 for (std::size_t t = n_frames; t < fft_in_size; ++t) in[t] = 0.0; // zero padding
                 fftw_execute(fwd);
                 for (std::size_t k = 0; k < fft_out_size; ++k)
@@ -71,26 +72,28 @@ namespace mdtools {
         return vaf;
     }
 
-    std::valarray<double> calculate_vacf_direct(const std::vector<atom_t> &trajectory) {
-        const std::size_t n_particles = trajectory.size();
-        const std::size_t n_frames = trajectory[0].velocity_x.size(); // frames
+    std::valarray<double> calculate_vacf_direct(const trajectory_t &trajectory) {
+        const std::size_t n_particles = trajectory.number_of_atoms();
+        const std::size_t n_frames = trajectory.number_of_frames();
 
-        const double inorm = 1.0 / trajectory.size(); // 1 / particles
+        const double inorm = 1.0 / static_cast<double>(n_particles);
 
         std::valarray<double> vaf(0.0, n_frames);
 
-        for (const auto &p: trajectory) {
-            // particles
+        for (std::size_t p = 0; p < n_particles; ++p) {
+            const double *vx = trajectory.velocity_series(X, p);
+            const double *vy = trajectory.velocity_series(Y, p);
+            const double *vz = trajectory.velocity_series(Z, p);
             for (std::size_t i = 0; i < n_frames; ++i) {
                 // time origin
-                const double vxi = p.velocity_x[i];
-                const double vyi = p.velocity_y[i];
-                const double vzi = p.velocity_z[i];
+                const double vxi = vx[i];
+                const double vyi = vy[i];
+                const double vzi = vz[i];
                 for (std::size_t j = i; j < n_frames; ++j) {
                     // later time
-                    vaf[j - i] += vxi * p.velocity_x[j]
-                            + vyi * p.velocity_y[j]
-                            + vzi * p.velocity_z[j];
+                    vaf[j - i] += vxi * vx[j]
+                            + vyi * vy[j]
+                            + vzi * vz[j];
                 }
             }
         }
@@ -147,7 +150,7 @@ namespace mdtools {
                        const simulation_options_t &simulation_options) {
         LOGGER.info << "main Phonon DOS. Reading trajectory ..." << std::endl;
 
-        std::vector<atom_t> trajectory = trajectoryReader(io_options.trajectory_input_file,
+        trajectory_t trajectory = trajectoryReader(io_options.trajectory_input_file,
                                                           io_options.coordinates_input_file).get(
             simulation_options.time_step,
             simulation_options.start_iteration,
@@ -155,12 +158,19 @@ namespace mdtools {
             simulation_options.end_iteration);
 
 
-        const std::size_t n_particles = trajectory.size();
-        const std::size_t n_frames = trajectory[0].velocity_x.size();
+        if (trajectory.empty()) {
+            LOGGER.error << "Empty trajectory" << std::endl;
+            exit(-1);
+        }
+
+        // Time between stored frames (MD step * dump interval * delta_iteration), set by the reader.
+        const double frame_dt = trajectory.dt;
+        LOGGER.info << "Particles: " << trajectory.number_of_atoms() << ", frames: " << trajectory.number_of_frames()
+                    << ", frame spacing: " << frame_dt << " fs" << std::endl;
 
         auto vacf_fft = calculate_vacf(trajectory);
 
-        auto vdos = calculate_vdos(vacf_fft,0.5*simulation_options.time_step,vacf_fft.size()/2);
+        auto vdos = calculate_vdos(vacf_fft,frame_dt,vacf_fft.size()/2);
 
         save_csv(vdos,"vdos",io_options,"Omega (1/fs)","GDOS (au)");
 
@@ -171,7 +181,7 @@ namespace mdtools {
         vacf_pair.first.resize(vacf_fft.size());
         vacf_pair.second.resize(vacf_fft.size());
         for (int i = 0; i < vacf_fft.size(); i++) {
-            vacf_pair.first[i]=0.5 * i * simulation_options.time_step;
+            vacf_pair.first[i]=i * frame_dt;
             vacf_pair.second[i]=vacf_fft[i];
         }
 

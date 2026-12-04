@@ -38,20 +38,20 @@ namespace mdtools {
             return;
         }
 
-        auto number_of_frames = trajectory[0].position_x.size();
+        auto number_of_frames = trajectory.number_of_frames();
         LOGGER.info << "Reading done. Number of frames: " << number_of_frames << std::endl;
-        auto number_of_atoms = trajectory.size();
+        auto number_of_atoms = trajectory.number_of_atoms();
 
 
         double total_mass = 0.0;
-        for (auto &atom: trajectory) {
-            if (simulation_options.mass_map.find(atom.atom_type) == simulation_options.mass_map.end()) {
-                LOGGER.error << "Unknown atom type:" << atom.atom_type << ". Define mass in simulation.atom_mass"
+        for (const int atom_type: trajectory.atom_type) {
+            if (simulation_options.mass_map.find(atom_type) == simulation_options.mass_map.end()) {
+                LOGGER.error << "Unknown atom type:" << atom_type << ". Define mass in simulation.atom_mass"
                              << std::endl;
                 std::throw_with_nested(std::runtime_error("Fatal error"));
             }
 
-            total_mass += simulation_options.mass_map[atom.atom_type];
+            total_mass += simulation_options.mass_map[atom_type];
         }
 
         std::ofstream file;
@@ -61,11 +61,11 @@ namespace mdtools {
             double center_of_mass_x = 0;
             double center_of_mass_y = 0;
             double center_of_mass_z = 0;
-            for (auto &atom: trajectory) {
-                auto mass = simulation_options.mass_map[atom.atom_type];
-                center_of_mass_x += mass * atom.position_x[iteration];
-                center_of_mass_y += mass * atom.position_y[iteration];
-                center_of_mass_z += mass * atom.position_z[iteration];
+            for (std::size_t atom = 0; atom < number_of_atoms; atom++) {
+                auto mass = simulation_options.mass_map[trajectory.atom_type[atom]];
+                center_of_mass_x += mass * trajectory.position(X, atom, iteration);
+                center_of_mass_y += mass * trajectory.position(Y, atom, iteration);
+                center_of_mass_z += mass * trajectory.position(Z, atom, iteration);
             }
 
             center_of_mass_x /= total_mass;
@@ -75,17 +75,17 @@ namespace mdtools {
             double radius_of_gyrate = 0;
 
             double max_x = 0;
-            for (auto &atom: trajectory) {
-                auto mass = simulation_options.mass_map[atom.atom_type];
-                radius_of_gyrate += mass * (gsl_pow_2(atom.position_x[iteration] - center_of_mass_x)
-                                            + gsl_pow_2(atom.position_y[iteration] - center_of_mass_y)
-                                            + gsl_pow_2(atom.position_z[iteration] - center_of_mass_z));
-                max_x = std::max(max_x, atom.position_x[iteration]);
+            for (std::size_t atom = 0; atom < number_of_atoms; atom++) {
+                auto mass = simulation_options.mass_map[trajectory.atom_type[atom]];
+                radius_of_gyrate += mass * (gsl_pow_2(trajectory.position(X, atom, iteration) - center_of_mass_x)
+                                            + gsl_pow_2(trajectory.position(Y, atom, iteration) - center_of_mass_y)
+                                            + gsl_pow_2(trajectory.position(Z, atom, iteration) - center_of_mass_z));
+                max_x = std::max(max_x, trajectory.position(X, atom, iteration));
             }
             radius_of_gyrate /= total_mass;
 
-            file << trajectory[0].time[iteration] << "," << std::sqrt(radius_of_gyrate) << std::endl;
-//            LOGGER.debug << trajectory[0].time[iteration] << "," << std::sqrt(radius_of_gyrate) << std::endl;
+            file << trajectory.time[iteration] << "," << std::sqrt(radius_of_gyrate) << std::endl;
+//            LOGGER.debug << trajectory.time[iteration] << "," << std::sqrt(radius_of_gyrate) << std::endl;
 
         }
 

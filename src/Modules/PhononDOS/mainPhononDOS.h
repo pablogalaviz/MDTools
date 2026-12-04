@@ -42,9 +42,9 @@ namespace mdtools {
 
 
 
-    std::valarray<double> calculate_vacf(const std::vector<atom_t> &trajectory);
+    std::valarray<double> calculate_vacf(const trajectory_t &trajectory);
 
-    std::valarray<double> calculate_vacf_direct(const std::vector<atom_t> &trajectory);
+    std::valarray<double> calculate_vacf_direct(const trajectory_t &trajectory);
 
     std::pair<std::vector<double>,std::vector<double>> calculate_vdos(const std::valarray<double> &vacf, double dt,
                    std::size_t n_max, std::size_t pad,

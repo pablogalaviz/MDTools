@@ -37,32 +37,34 @@ namespace mdtools {
             return;
         }
 
-        auto n = trajectory[0].position_x.size();
+        const auto n = trajectory.number_of_frames();
         LOGGER.info << "Reading done. Number of frames: " << n << std::endl;
 
         std::map<int, boost::histogram::histogram<std::tuple<boost::histogram::axis::regular<double>>>> histograms{};
 
         auto axis = str2axis[axial_distribution_histogram.axis];
-        for (auto &atom: trajectory) {
-            if (histograms.find(atom.atom_type) == histograms.end()) {
-                histograms[atom.atom_type] = boost::histogram::make_histogram(
+        for (std::size_t atom = 0; atom < trajectory.number_of_atoms(); atom++) {
+            const int atom_type = trajectory.atom_type[atom];
+            if (histograms.find(atom_type) == histograms.end()) {
+                histograms[atom_type] = boost::histogram::make_histogram(
                         boost::histogram::axis::regular<>(axial_distribution_histogram.size,
                                                           axial_distribution_histogram.start,
                                                           axial_distribution_histogram.stop, "r"));
             }
-            for (int i = 0; i < n; i++) {
-                auto cx = 0.5 * (atom.lattice_origin_x[i] + atom.lattice_a[i]);
-                auto cy = 0.5 * (atom.lattice_origin_y[i] + atom.lattice_b[i]);
-                auto cz = 0.5 * (atom.lattice_origin_z[i] + atom.lattice_c[i]);
-                auto x = axis == axis_t::X ? 0 : atom.position_x[i] - cx;
-                auto y = axis == axis_t::Y ? 0 : atom.position_y[i] - cy;
-                auto z = axis == axis_t::Z ? 0 : atom.position_z[i] - cz;
+            for (std::size_t i = 0; i < n; i++) {
+                const box_t &box = trajectory.box[i];
+                auto cx = box.center(X);
+                auto cy = box.center(Y);
+                auto cz = box.center(Z);
+                auto x = axis == axis_t::X ? 0 : trajectory.position(X, atom, i) - cx;
+                auto y = axis == axis_t::Y ? 0 : trajectory.position(Y, atom, i) - cy;
+                auto z = axis == axis_t::Z ? 0 : trajectory.position(Z, atom, i) - cz;
                 auto r = sqrt(x * x + y * y + z * z);
-                if (atom.atom_type == 1 && r < 1.95) {
+                if (atom_type == 1 && r < 1.95) {
                     LOGGER.debug << r << "," << x << "," << y << "," << z << std::endl;
                 }
 
-                histograms[atom.atom_type](r);
+                histograms[atom_type](r);
             }
         }
 

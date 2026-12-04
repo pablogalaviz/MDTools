@@ -38,41 +38,61 @@ namespace mdtools {
             return;
         }
 
-        auto number_of_frames = trajectory[0].position_x.size();
+        auto number_of_frames = trajectory.number_of_frames();
         LOGGER.info << "Reading done. Number of frames: " << number_of_frames << std::endl;
-        auto number_of_atoms = trajectory.size();
+        auto number_of_atoms = trajectory.number_of_atoms();
 
-        std::map<std::string, boost::histogram::histogram<std::tuple<boost::histogram::axis::regular<double>>>> histograms{};
+        using histogram_t = boost::histogram::histogram<std::tuple<boost::histogram::axis::regular<double>>>;
+        auto make_pair_histogram = [&pair_distribution_histogram]() {
+            return boost::histogram::make_histogram(
+                    boost::histogram::axis::regular<>(pair_distribution_histogram.size,
+                                                      pair_distribution_histogram.start,
+                                                      pair_distribution_histogram.stop, "r"));
+        };
 
-#pragma omp parallel for
-        for (int i = 0; i < number_of_atoms - 1; ++i) {
-            auto &atom_i = trajectory[i];
-            for (int j = i + 1; j < number_of_atoms; ++j) {
-                auto &atom_j = trajectory[j];
+        // Each thread fills private histograms (keyed by the type pair), merged at the end. Bin counts
+        // are integers, so the merged result does not depend on thread scheduling.
+        std::map<std::string, histogram_t> histograms{};
+        const auto n_atoms = static_cast<long>(number_of_atoms);
 
-                std::string key = std::to_string(atom_i.atom_type) + "_" + std::to_string(atom_j.atom_type);
-                auto histogram_iter = histograms.find(key);
+#pragma omp parallel
+        {
+            std::map<std::pair<int, int>, histogram_t> local{};
 
-                // Construct a new histogram when atom_i.atom_type is not already present
-#pragma omp critical
-                {
-                    if (histogram_iter == histograms.end()) {
-                        histogram_iter = histograms.insert({key, boost::histogram::make_histogram(
-                                boost::histogram::axis::regular<>(pair_distribution_histogram.size,
-                                                                  pair_distribution_histogram.start,
-                                                                  pair_distribution_histogram.stop, "r"))}).first;
+#pragma omp for schedule(dynamic, 64)
+            for (long i = 0; i < n_atoms - 1; ++i) {
+                const int type_i = trajectory.atom_type[i];
+                const double xi = trajectory.mean_position(X, i);
+                const double yi = trajectory.mean_position(Y, i);
+                const double zi = trajectory.mean_position(Z, i);
+                for (long j = i + 1; j < n_atoms; ++j) {
+                    const int type_j = trajectory.atom_type[j];
+
+                    // A histogram (and output file) exists for every type pair found, but only
+                    // same-type pairs are counted.
+                    auto histogram_iter = local.find({type_i, type_j});
+                    if (histogram_iter == local.end()) {
+                        histogram_iter = local.emplace(std::make_pair(type_i, type_j), make_pair_histogram()).first;
                     }
+
+                    if (type_i != type_j) { continue; }
+
+                    double x = xi - trajectory.mean_position(X, j);
+                    double y = yi - trajectory.mean_position(Y, j);
+                    double z = zi - trajectory.mean_position(Z, j);
+                    histogram_iter->second(sqrt(x * x + y * y + z * z));
                 }
+            }
 
-                if (atom_i.atom_type != atom_j.atom_type) { continue; }
-
-                double x = atom_i.mean_position_x - atom_j.mean_position_x;
-                double y = atom_i.mean_position_y - atom_j.mean_position_y;
-                double z = atom_i.mean_position_z - atom_j.mean_position_z;
-                auto r = sqrt(x * x + y * y + z * z);
-
-                // Use iterator to access histogram
-                histogram_iter->second(r);
+#pragma omp critical
+            for (auto &item: local) {
+                const std::string key = std::to_string(item.first.first) + "_" + std::to_string(item.first.second);
+                auto merged = histograms.find(key);
+                if (merged == histograms.end()) {
+                    histograms.emplace(key, std::move(item.second));
+                } else {
+                    merged->second += item.second;
+                }
             }
         }
 

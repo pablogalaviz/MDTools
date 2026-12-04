@@ -37,57 +37,59 @@ namespace mdtools {
             return;
         }
 
-        auto number_of_frames = trajectory[0].position_x.size();
+        auto number_of_frames = trajectory.number_of_frames();
+        const auto number_of_atoms = trajectory.number_of_atoms();
         LOGGER.info << "Reading done. Number of frames: " << number_of_frames << std::endl;
 
         std::map<int, boost::histogram::histogram<std::tuple<boost::histogram::axis::regular<double>>>> histograms{};
 
         auto center = str2center[radial_distribution_histogram.center];
         double total_mass = 0.0;
-        for (auto &atom: trajectory) {
-            if (histograms.find(atom.atom_type) == histograms.end()) {
-                histograms[atom.atom_type] = boost::histogram::make_histogram(
+        for (const int atom_type: trajectory.atom_type) {
+            if (histograms.find(atom_type) == histograms.end()) {
+                histograms[atom_type] = boost::histogram::make_histogram(
                         boost::histogram::axis::regular<>(radial_distribution_histogram.size,
                                                           radial_distribution_histogram.start,
                                                           radial_distribution_histogram.stop, "r"));
             }
-            if (simulation_options.mass_map.find(atom.atom_type) == simulation_options.mass_map.end()) {
-                LOGGER.error << "Unknown atom type:" << atom.atom_type << ". Define mass in simulation.atom_mass"
+            if (simulation_options.mass_map.find(atom_type) == simulation_options.mass_map.end()) {
+                LOGGER.error << "Unknown atom type:" << atom_type << ". Define mass in simulation.atom_mass"
                              << std::endl;
                 std::throw_with_nested(std::runtime_error("Fatal error"));
             }
 
-            total_mass += simulation_options.mass_map[atom.atom_type];
+            total_mass += simulation_options.mass_map[atom_type];
         }
 
         double cx, cy, cz;
         for (int iteration = 0; iteration < number_of_frames; iteration++) {
 
             if (center == center_t::ORIGIN) {
-                cx = 0.5 * (trajectory[0].lattice_origin_x[iteration] + trajectory[0].lattice_a[iteration]);
-                cy = 0.5 * (trajectory[0].lattice_origin_y[iteration] + trajectory[0].lattice_b[iteration]);
-                cz = 0.5 * (trajectory[0].lattice_origin_z[iteration] + trajectory[0].lattice_c[iteration]);
+                const box_t &box = trajectory.box[iteration];
+                cx = box.center(X);
+                cy = box.center(Y);
+                cz = box.center(Z);
             } else {
                 cx = 0;
                 cy = 0;
                 cz = 0;
-                for (auto &atom: trajectory) {
-                    auto mass = simulation_options.mass_map[atom.atom_type];
-                    cx += mass * atom.position_x[iteration];
-                    cy += mass * atom.position_y[iteration];
-                    cz += mass * atom.position_z[iteration];
+                for (std::size_t atom = 0; atom < number_of_atoms; atom++) {
+                    auto mass = simulation_options.mass_map[trajectory.atom_type[atom]];
+                    cx += mass * trajectory.position(X, atom, iteration);
+                    cy += mass * trajectory.position(Y, atom, iteration);
+                    cz += mass * trajectory.position(Z, atom, iteration);
                 }
                 cx /= total_mass;
                 cy /= total_mass;
                 cz /= total_mass;
             }
 
-            for (auto &atom: trajectory) {
-                auto x = atom.position_x[iteration] - cx;
-                auto y = atom.position_y[iteration] - cy;
-                auto z = atom.position_z[iteration] - cz;
+            for (std::size_t atom = 0; atom < number_of_atoms; atom++) {
+                auto x = trajectory.position(X, atom, iteration) - cx;
+                auto y = trajectory.position(Y, atom, iteration) - cy;
+                auto z = trajectory.position(Z, atom, iteration) - cz;
                 auto r = sqrt(x * x + y * y + z * z);
-                histograms[atom.atom_type](r);
+                histograms[trajectory.atom_type[atom]](r);
             }
         }
 

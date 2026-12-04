@@ -104,7 +104,7 @@ namespace mdtools {
                 std::throw_with_nested(std::runtime_error("Negative or zero start iteration"));
             }
 
-            if (delta_iteration < 0) {
+            if (delta_iteration < 1) {
                 std::throw_with_nested(std::runtime_error("Negative or zero delta iteration"));
             }
 
