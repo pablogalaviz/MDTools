@@ -75,7 +75,10 @@ int main(const int ac, char *av[]) {
         boost::program_options::options_description phononDOSOptions("Phonon DOS Options");
         phononDOSOptions.add_options()
                 ("phonon_dos.sigma",
-                 boost::program_options::value<double>(&phonon_dos.sigma)->default_value(1), "");
+                 boost::program_options::value<double>(&phonon_dos.sigma)->default_value(1), "")
+                ("phonon_dos.weighting",
+                 boost::program_options::value<std::string>(&phonon_dos.weighting)->default_value("equal"),
+                 "Weighting of the species partial VDOS in the total VDOS. Possible options [equal]");
 
         mdtools::dynamic_structure_factor_options_t dynamic_structure_factor;
         boost::program_options::options_description dynamicStructureFactorOptions("Dynamic Structure Factor Options");

@@ -131,11 +131,20 @@ namespace mdtools {
 
         double sigma=0;
 
+        // Weighting of the species partial VDOS in the total VDOS.
+        // "equal": every atom weighs the same. TODO: incoherent / coherent neutron weights.
+        std::string weighting = "equal";
+
         void validate() const {
 
             if (sigma <= 0) {
                 std::throw_with_nested(
                         std::runtime_error("Negative or zero sigma"));
+            }
+
+            if (weighting != "equal") {
+                std::throw_with_nested(
+                        std::runtime_error("Unknown phonon_dos.weighting '" + weighting + "'. Possible options [equal]"));
             }
 
         }

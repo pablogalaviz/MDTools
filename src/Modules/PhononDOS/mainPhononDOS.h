@@ -23,6 +23,9 @@
 
 #include "parameters.h"
 #include "trajectoryReader.h"
+#include <limits>
+#include <string>
+#include <vector>
 
 namespace mdtools {
 
@@ -41,6 +44,44 @@ namespace mdtools {
     }
 
 
+
+    // Writes columns of equal length as CSV with full double precision.
+    inline void save_table(const std::vector<std::string> &header, const std::vector<std::vector<double>> &columns,
+                           const std::string &file_name, const io_options_t &io_options) {
+        std::ofstream file(io_options.output_path + "/" + file_name + ".csv", std::ios::out);
+        file.precision(std::numeric_limits<double>::max_digits10);
+        for (std::size_t c = 0; c < header.size(); ++c) { file << (c ? "," : "") << header[c]; }
+        file << '\n';
+        const std::size_t n_rows = columns.empty() ? 0 : columns[0].size();
+        for (std::size_t r = 0; r < n_rows; ++r) {
+            for (std::size_t c = 0; c < columns.size(); ++c) { file << (c ? "," : "") << columns[c][r]; }
+            file << '\n';
+        }
+    }
+
+    // Result of the per-atom VDOS analysis. All spectra share the frequency grid `omega`.
+    struct atomic_vdos_t {
+        std::vector<double> omega;                      // angular frequency (rad / time unit of dt)
+        std::valarray<double> vacf;                     // VACF averaged over all atoms (same as calculate_vacf)
+        std::vector<int> species;                       // atom type of each partial VDOS
+        std::vector<std::size_t> species_count;         // atoms contributing to each partial VDOS
+        std::vector<std::vector<double>> species_vdos;  // [species][omega], unit area
+        std::vector<double> sum_vdos;                   // sum_i g_i(omega) over contributing atoms
+        std::vector<double> sum_vdos_squared;           // sum_i g_i(omega)^2 over contributing atoms
+        std::size_t n_atoms = 0;                        // contributing atoms
+        std::size_t n_skipped = 0;                      // included atoms skipped because their VACF(0) is zero
+    };
+
+    // Per-atom VDOS g_i(omega), each normalised to unit area, computed in parallel and reduced on the fly.
+    // Atoms with include[i] == false only contribute to `vacf`.
+    atomic_vdos_t calculate_atomic_vdos(const trajectory_t &trajectory, const std::vector<bool> &include,
+                                        std::size_t n_max, std::size_t pad = 4);
+
+    // Phonon participation ratio PPR(omega) = (sum_i g_i)^2 / (N sum_i g_i^2).
+    std::vector<double> calculate_ppr(const atomic_vdos_t &atomic_vdos);
+
+    // Total VDOS = sum_s c_s w_s g_s / sum_s c_s w_s, with c_s the concentration of species s.
+    std::vector<double> calculate_total_vdos(const atomic_vdos_t &atomic_vdos, const std::vector<double> &species_weight);
 
     std::valarray<double> calculate_vacf(const trajectory_t &trajectory);
 
